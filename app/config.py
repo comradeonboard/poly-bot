@@ -43,6 +43,12 @@ class Settings:
     discovery_refresh_seconds: float = 30.0
     book_workers: int = 8
     ui_token: str = ""
+    session_secret: str = ""
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
+    google_allowed_emails: list[str] = None  # type: ignore[assignment]
+    google_allowed_domains: list[str] = None  # type: ignore[assignment]
     cors_origins: list[str] = None  # type: ignore[assignment]
 
     # Market focus
@@ -111,6 +117,10 @@ class Settings:
             self.commodity_assets = ["xau", "wti"]
         if self.crypto_15m_assets is None:
             self.crypto_15m_assets = ["btc", "eth"]
+        if self.google_allowed_emails is None:
+            self.google_allowed_emails = []
+        if self.google_allowed_domains is None:
+            self.google_allowed_domains = []
         if self.cors_origins is None:
             self.cors_origins = [
                 "http://127.0.0.1:8000",
@@ -130,6 +140,12 @@ class Settings:
             discovery_refresh_seconds=float(_get("PB_DISCOVERY_REFRESH_SECONDS", 30.0)),
             book_workers=int(_get("PB_BOOK_WORKERS", 8)),
             ui_token=str(_get("PB_UI_TOKEN", "")),
+            session_secret=str(_get("PB_SESSION_SECRET", "")),
+            google_client_id=str(_get("GOOGLE_CLIENT_ID", "")),
+            google_client_secret=str(_get("GOOGLE_CLIENT_SECRET", "")),
+            google_redirect_uri=str(_get("GOOGLE_REDIRECT_URI", "")),
+            google_allowed_emails=_csv("GOOGLE_ALLOWED_EMAILS", ""),
+            google_allowed_domains=_csv("GOOGLE_ALLOWED_DOMAINS", ""),
             cors_origins=_csv(
                 "PB_CORS_ORIGINS",
                 "http://127.0.0.1:8000,http://localhost:8000,https://comradeonboard.github.io",
@@ -185,7 +201,12 @@ class Settings:
         data = asdict(self)
         data.pop("private_key", None)
         data.pop("ui_token", None)
+        data.pop("session_secret", None)
+        data.pop("google_client_secret", None)
         data["has_credentials"] = bool(self.private_key)
+        data["google_login_enabled"] = bool(self.google_client_id and self.google_client_secret)
+        data["google_allowed_emails"] = list(self.google_allowed_emails)
+        data["google_allowed_domains"] = list(self.google_allowed_domains)
         return data
 
     def validate(self) -> None:

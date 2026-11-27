@@ -9,7 +9,14 @@ the web UI has **Start** and **Stop** buttons, live risk cards, positions, logs 
 
 Newest first. Older entries are kept and marked `(previous)` instead of being deleted - never rewrite history.
 
-### 2026-11-27 - Push 8588f98
+### 2026-11-27 - Google login gate
+
+- Added Google OAuth login before machine control when OAuth credentials are configured.
+- Added signed session cookies and allowlists by email or domain.
+- Added login and logout controls to the dashboard.
+- Wallet key remains required for real Polymarket orders.
+
+### 2026-11-27 - Push 8588f98 (previous)
 
 - feat: DOS pair dashboard with fee-aware real account mode
 

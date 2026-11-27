@@ -13,6 +13,8 @@
     border-bottom:2px solid var(--fg); letter-spacing:.08em; text-transform:uppercase }
   header b { font-size:18px }
   .status { margin-left:auto; color:var(--dim) }
+  header button { padding:4px 8px; font-size:11px }
+  #who { color:var(--dim); font-size:11px }
   main { padding:14px 16px 24px; display:grid; gap:12px; max-width:1500px; margin:auto }
   section { border:2px solid var(--fg); padding:12px }
   h2 { font-size:12px; margin:0 0 10px; letter-spacing:.14em; text-transform:uppercase }
@@ -51,7 +53,9 @@
   <b>POLY PAIR</b>
   <span id="mode">live</span>
   <span id="armed">NO KEY</span>
+  <span id="who"></span>
   <span id="status" class="status">stopped</span>
+  <button id="loginBtn">GOOGLE LOGIN</button>
 </header>
 
 <main>
@@ -120,6 +124,7 @@ const money = (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFrac
 const cls = (v) => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
 let config = {};
 let markets = [];
+let sessionState = {};
 
 const FIELDS = [
   ['max_trade','SIZE $'], ['max_exposure','MAX EXPOSURE $'], ['max_positions','MAX POSITIONS'],
@@ -129,13 +134,29 @@ $('fields').innerHTML = FIELDS.map(([k,label]) =>
   `<label>${label}<input id="f_${k}" type="number" step="any"></label>`).join('');
 
 async function api(path, options = {}) {
-  const res = await fetch(API_BASE + path, {headers:{'Content-Type':'application/json'}, ...options});
+  const res = await fetch(API_BASE + path, {
+    credentials:'include', headers:{'Content-Type':'application/json'}, ...options
+  });
   if (!res.ok) {
     let detail = res.statusText;
     try { detail = (await res.json()).detail || detail; } catch (_) {}
     throw new Error(detail);
   }
   return res.json();
+}
+
+function renderSession(session) {
+  sessionState = session;
+  const locked = session.google_login_enabled && !session.authenticated;
+  $('who').textContent = session.authenticated ? session.email.toUpperCase() : '';
+  $('loginBtn').textContent = session.authenticated ? 'LOGOUT' : 'GOOGLE LOGIN';
+  if (locked) {
+    $('status').textContent = 'GOOGLE LOGIN REQUIRED';
+    $('startBtn').disabled = true;
+    $('stopBtn').disabled = true;
+    $('hint').textContent = 'Sign in with your allowed Google account to control the machine.';
+  }
+  return locked;
 }
 
 function sigmaLine() {
@@ -204,6 +225,8 @@ function renderLogs(rows) {
 
 async function refresh() {
   try {
+    const session = await api('/api/session');
+    if (renderSession(session)) return;
     const [s, trades, logs, cfg, rows] = await Promise.all([
       api('/api/status'), api('/api/trades?limit=80'), api('/api/logs?limit=100'),
       api('/api/config'), api('/api/markets')
@@ -214,12 +237,17 @@ async function refresh() {
   } catch (e) { $('status').textContent = 'API error: ' + e.message; }
 }
 
+function locked() {
+  return sessionState.google_login_enabled && !sessionState.authenticated;
+}
 async function start() {
+  if (locked()) return;
   try { await api('/api/start', {method:'POST', body:'{}'}); }
   catch (e) { alert(e.message); }
   refresh();
 }
 async function stop(close = false) {
+  if (locked()) return;
   await api('/api/stop', {method:'POST', body:JSON.stringify({close_positions:close})});
   refresh();
 }
@@ -234,9 +262,20 @@ $('f5').onclick = $('killBtn').onclick;
 $('f3').onclick = () => $('f_max_trade').focus();
 $('f6').onclick = () => $('bookSection').scrollIntoView({behavior:'smooth'});
 $('saveSettings').onclick = async () => {
+  if (locked()) return;
   const body = {};
   FIELDS.forEach(([k]) => { const v = parseFloat($('f_'+k).value); if (!isNaN(v)) body[k] = v; });
   await api('/api/settings', {method:'POST', body:JSON.stringify(body)}); refresh();
+};
+$('loginBtn').onclick = async () => {
+  if (sessionState.authenticated) {
+    await fetch(API_BASE + '/auth/logout', {method:'POST', credentials:'include'});
+    location.href = location.hostname.endsWith('github.io') ? 'http://127.0.0.1:8000/' : '/';
+    return;
+  }
+  location.href = location.hostname.endsWith('github.io')
+    ? API_BASE + '/auth/google/login'
+    : '/auth/google/login?return_to=/';
 };
 
 refresh();
