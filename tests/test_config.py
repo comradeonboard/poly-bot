@@ -12,6 +12,8 @@ def test_live_is_default_and_unlocked(monkeypatch):
     settings = Settings.from_env()
     assert settings.mode == "live"
     assert settings.allow_live is True
+    assert settings.strategy == "pair"
+    assert settings.taker_fee_buffer == 0.035
 
 
 def test_live_requires_private_key(monkeypatch):
@@ -25,3 +27,10 @@ def test_private_key_allows_live_start(monkeypatch):
     settings = Settings.from_env()
     settings.validate()
     assert settings.mode == "live"
+
+
+def test_bad_strategy_rejected(monkeypatch):
+    monkeypatch.setenv("PB_STRATEGY", "guess")
+    monkeypatch.setenv("POLYMARKET_PRIVATE_KEY", "0x" + "1" * 64)
+    with pytest.raises(ValueError, match="PB_STRATEGY"):
+        Settings.from_env().validate()

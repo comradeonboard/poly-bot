@@ -67,12 +67,15 @@ daily finance markets. It caches results for `PB_DISCOVERY_REFRESH_SECONDS`.
 
 ## Live by default
 
-The bot is a maker, not a gap sniper. It rests post-only bids under the mid on both sides,
-leans those bids against its own inventory, merges matched pairs back into collateral, and
-caps one-sided exposure. Put a funded wallet key in `.env` before pressing Start.
+The dashboard now runs the simple Up/Down pair rule from the video. When `Up ask + Down ask`
+is below `1 - taker fee - minimum edge`, it buys both legs and merges them back into collateral.
+The built in taker fee buffer is 3.5 cents, so a 0.970 pair is skipped and a 0.960 pair is allowed.
 
-There is no guaranteed win rate. The edge comes from many cheap maker fills and fast capital
-turnover, not from guessing direction. Risk caps and the daily kill switch are the guardrails.
+Put a funded wallet key in `.env` before pressing Start. The SDK derives CLOB credentials from
+that key, so there are no API keys to paste into the UI.
+
+There is no guaranteed win rate. Risk caps and the daily kill switch are the guardrails.
+`PB_STRATEGY=maker` still enables the post-only two-sided maker engine if you want that mode.
 
 ## Architecture
 
@@ -126,6 +129,8 @@ To run:
 2. Put the signer key in `.env`. `PB_MODE=live` and `PB_ALLOW_LIVE=true` are already the defaults.
 3. Start the server and press **Start**.
 4. Start with `PB_MAX_TRADE` at the minimum that satisfies the book's `min_order_size`.
+5. If your funds are in an email/proxy Polymarket wallet, also set `POLYMARKET_WALLET_ADDRESS`
+   to that wallet address. The signer key must be authorized for that wallet.
 
 > Check Polymarket's Terms of Service before trading. US persons and certain
 > jurisdictions are prohibited from trading on Polymarket, including via agents.

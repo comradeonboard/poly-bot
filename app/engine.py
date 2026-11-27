@@ -145,6 +145,15 @@ class BotEngine:
             if signal.action == "EXIT":
                 await self._execute_exit(position, quote, signal)
 
+        if self.settings.strategy == "pair":
+            await self._pair_entries(markets, quotes, now)
+            self.storage.snapshot(
+                self.broker.equity(quotes),
+                getattr(self.broker, "cash", 0.0),
+                self.broker.exposure(),
+            )
+            return
+
         # Maker inventories are closed when their window disappears from discovery.
         for market_id, inventory in list(self.inventories.items()):
             if market_id in quotes:
@@ -225,6 +234,42 @@ class BotEngine:
         equity = self.broker.equity(quotes)
         exposure = self.broker.exposure()
         self.storage.snapshot(equity, getattr(self.broker, "cash", 0.0), exposure)
+
+    async def _pair_entries(self, markets, quotes: dict[str, Quote], now: float) -> None:
+        if self.kill_switch:
+            return
+        ceiling = 1.0 - self.settings.taker_fee_buffer - self.settings.pair_min_edge
+        for market in markets:
+            quote = quotes.get(market.id)
+            if quote is None or market.id in self.broker.positions:
+                continue
+            ok, _reason = self.strategy.is_tradable(market, quote, now)
+            if not ok:
+                continue
+            if not self._risk_allows():
+                break
+            cost = quote.yes_ask + quote.no_ask
+            if cost > ceiling:
+                continue
+            edge = 1.0 - cost - self.settings.taker_fee_buffer
+            amount = min(
+                self.settings.max_trade,
+                self.settings.max_exposure - self.broker.exposure(),
+            )
+            if amount < 1:
+                continue
+            reason = f"UP {quote.yes_ask:.2f} + DOWN {quote.no_ask:.2f} = {cost:.3f}, edge {edge:.3f}"
+            try:
+                trade = await self.broker.buy(market, "BOTH", amount, quote, reason)
+                self.storage.record_trade(trade)
+                self._log(
+                    "info",
+                    f"PAIR [{market.category}] {market.question[:55]} | "
+                    f"{trade.shares:.0f} pairs @ {cost:.3f} | expected {edge:.3f}",
+                )
+            except BrokerError as exc:
+                self.last_error = str(exc)
+                self._log("error", f"Pair skipped: {exc}")
 
     def _drop_inventory(self, market_id: str) -> None:
         self.inventories.pop(market_id, None)

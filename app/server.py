@@ -79,6 +79,8 @@ class SettingsUpdate(BaseModel):
     take_profit_pct: Optional[float] = None
     force_exit_seconds: Optional[float] = None
     daily_trade_cap: Optional[int] = None
+    taker_fee_buffer: Optional[float] = None
+    pair_min_edge: Optional[float] = None
 
 
 @app.get("/health")
