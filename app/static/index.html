@@ -21,6 +21,8 @@
     text-transform:uppercase; letter-spacing:.06em; border:1px solid var(--line); color:var(--muted) }
   .pill.live { color:var(--red); border-color:#5a2431; background:#25121a }
   .pill.paper { color:var(--green); border-color:#1c4c3e; background:#0f241d }
+  .docs-link { color:var(--muted); font-size:12px; text-decoration:none; border-bottom:1px dashed var(--line) }
+  .docs-link:hover { color:var(--blue) }
   .status { margin-left:auto; display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted) }
   .dot { width:9px; height:9px; border-radius:50%; background:var(--muted) }
   .dot.running { background:var(--green); box-shadow:0 0 12px var(--green) }
@@ -74,6 +76,7 @@
 <header>
   <div class="logo">POLY<span>BOT</span></div>
   <div id="modeBadge" class="pill paper">paper</div>
+  <a class="docs-link" href="https://github.com/comradeonboard/poly-bot#update-log" target="_blank" rel="noopener">README / updates</a>
   <div class="status"><span id="dot" class="dot"></span><span id="statusText">stopped</span></div>
 </header>
 
