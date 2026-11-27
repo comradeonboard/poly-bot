@@ -9,7 +9,11 @@ the web UI has **Start** and **Stop** buttons, live risk cards, positions, logs 
 
 Newest first. Older entries are kept and marked `(previous)` instead of being deleted - never rewrite history.
 
-### 2026-11-27 - Google login gate
+### 2026-11-27 - Push b149eb7
+
+- feat: Google login gate for machine control
+
+### 2026-11-27 - Google login gate (previous)
 
 - Added Google OAuth login before machine control when OAuth credentials are configured.
 - Added signed session cookies and allowlists by email or domain.
