@@ -9,7 +9,11 @@ the web UI has **Start** and **Stop** buttons, live risk cards, positions, logs 
 
 Newest first. Older entries are kept and marked `(previous)` instead of being deleted - never rewrite history.
 
-### 2026-11-27 - Push 313f44f
+### 2026-11-27 - Push dc89a36
+
+- chore: remove README link from dashboard
+
+### 2026-11-27 - Push 313f44f (previous)
 
 - feat: maker engine, BTC 15m markets, clean live dashboard
 
