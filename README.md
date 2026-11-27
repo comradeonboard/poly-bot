@@ -9,7 +9,11 @@ the web UI has **Start** and **Stop** buttons, live risk cards, positions, logs 
 
 Newest first. Older entries are kept and marked `(previous)` instead of being deleted — never rewrite history.
 
-### 2026-11-27 — GitHub Pages dashboard + append-only README log
+### 2026-11-27 — Push 4070116
+
+- Initial build
+
+### 2026-11-27 — GitHub Pages dashboard + append-only README log (previous)
 
 - Dashboard published to GitHub Pages at `https://comradeonboard.github.io/poly-bot/`.
 - `scripts/build-pages.sh` copies `app/static/index.html` into `docs/`; `pages.yml` deploys it on every push.
@@ -24,7 +28,6 @@ Newest first. Older entries are kept and marked `(previous)` instead of being de
 - Added momentum + order-book imbalance + z-score agreement filter with explicit no-trade states.
 - Added tick recording, replay backtester, parameter sweeps, forced pre-resolution exits, daily trade cap and kill switch.
 - Verified paper smoke test: 106 ticks across 15 live markets, clean start/stop, zero errors.
-
 ## The four market families
 
 | Family | Assets | Window | Slug pattern |
