@@ -9,7 +9,11 @@ the web UI has **Start** and **Stop** buttons, live risk cards, positions, logs 
 
 Newest first. Older entries are kept and marked `(previous)` instead of being deleted - never rewrite history.
 
-### 2026-11-27 - Maker engine, BTC 15m, clean dashboard
+### 2026-11-27 - Push 313f44f
+
+- feat: maker engine, BTC 15m markets, clean live dashboard
+
+### 2026-11-27 - Maker engine, BTC 15m, clean dashboard (previous)
 
 - Replaced directional entries with two-sided post-only maker quoting, inventory skew, pair merges and residual caps.
 - Added BTC and ETH 15-minute Up/Down discovery.
