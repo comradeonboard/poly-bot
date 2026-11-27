@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poly Bot — Control Deck</title>
+<style>
+  :root {
+    --bg:#0a0f14; --panel:#111922; --panel2:#16212c; --line:#22303d;
+    --text:#e8f0f6; --muted:#8ba0b1; --green:#2ee6a8; --red:#ff5c7a;
+    --amber:#ffc857; --blue:#5aa9ff;
+  }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,monospace; }
+  header { display:flex; align-items:center; gap:14px; padding:16px 22px;
+    border-bottom:1px solid var(--line); background:#0d141b; position:sticky; top:0; z-index:5; }
+  .logo { font-weight:800; letter-spacing:.14em; font-size:15px }
+  .logo span { color:var(--green) }
+  .pill { padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700;
+    text-transform:uppercase; letter-spacing:.06em; border:1px solid var(--line); color:var(--muted) }
+  .pill.live { color:var(--red); border-color:#5a2431; background:#25121a }
+  .pill.paper { color:var(--green); border-color:#1c4c3e; background:#0f241d }
+  .status { margin-left:auto; display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted) }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted) }
+  .dot.running { background:var(--green); box-shadow:0 0 12px var(--green) }
+  .dot.error { background:var(--red) }
+  main { padding:18px 22px 40px; display:grid; gap:16px;
+    grid-template-columns:repeat(auto-fit,minmax(330px,1fr)); max-width:1600px; margin:auto }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.12em; color:var(--muted);
+    margin:0 0 14px; font-weight:700 }
+  .controls { display:flex; gap:10px; flex-wrap:wrap }
+  button { border:1px solid var(--line); background:var(--panel2); color:var(--text);
+    padding:10px 16px; border-radius:8px; font-weight:700; cursor:pointer; font-size:13px }
+  button:hover:not(:disabled) { border-color:var(--blue) }
+  button:disabled { opacity:.35; cursor:not-allowed }
+  #startBtn { background:var(--green); color:#04231a; border-color:var(--green); flex:1 }
+  #stopBtn { background:var(--red); color:#2a0710; border-color:var(--red); flex:1 }
+  label.check { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; margin:12px 0 }
+  input[type=checkbox] { accent-color:var(--green) }
+  .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px }
+  .card { background:var(--panel2); border:1px solid var(--line); border-radius:9px; padding:11px }
+  .card small { display:block; color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.08em }
+  .card b { font-size:19px; display:block; margin-top:3px }
+  .pos { color:var(--green) } .neg { color:var(--red) }
+  table { width:100%; border-collapse:collapse; font-size:12px }
+  th { text-align:left; color:var(--muted); font-size:10px; text-transform:uppercase;
+    letter-spacing:.07em; padding:6px 4px; border-bottom:1px solid var(--line) }
+  td { padding:7px 4px; border-bottom:1px solid #1b2732; vertical-align:top }
+  .empty { color:var(--muted); font-style:italic; padding:14px 2px }
+  #logs { background:#070c10; border:1px solid var(--line); border-radius:8px; height:260px;
+    overflow:auto; padding:10px; font:11px/1.6 ui-monospace,SFMono-Regular,monospace }
+  .log { white-space:pre-wrap; word-break:break-word; color:#b8c9d6 }
+  .log .ts { color:#5f7484 } .log.error { color:var(--red) } .log.warning { color:var(--amber) }
+  .log.info { color:#a8d8c5 }
+  .fields { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+  .fields label { color:var(--muted); font-size:11px; display:block }
+  .fields input { width:100%; margin-top:3px; background:#0a1016; color:var(--text);
+    border:1px solid var(--line); border-radius:6px; padding:7px 8px; font-size:12px }
+  .banner { background:#2a1119; border:1px solid #6e2537; color:#ffb3c1; padding:10px 12px;
+    border-radius:8px; margin-bottom:12px; font-size:12px }
+  .hidden { display:none }
+  canvas { width:100%; height:90px; display:block }
+  .modal { position:fixed; inset:0; background:#000b; display:grid; place-items:center; z-index:20 }
+  .modal > div { background:var(--panel); border:1px solid var(--red); border-radius:12px;
+    padding:22px; max-width:430px }
+  .modal p { color:var(--muted) }
+  .wide { grid-column:1/-1 }
+  @media(max-width:700px){ .grid{grid-template-columns:1fr} main{padding:12px} }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">POLY<span>BOT</span></div>
+  <div id="modeBadge" class="pill paper">paper</div>
+  <div class="status"><span id="dot" class="dot"></span><span id="statusText">stopped</span></div>
+</header>
+
+<main>
+  <div id="killBanner" class="banner hidden">KILL SWITCH ACTIVE — daily loss limit hit. No new trades.</div>
+
+  <section>
+    <h2>Backend connection</h2>
+    <div id="pagesNote" class="banner hidden">You are viewing the GitHub Pages build. Point this at the backend running on your laptop (default <code>http://127.0.0.1:8000</code>) or at a secure tunnel URL.</div>
+    <div class="fields">
+      <label>Backend URL<input id="apiBase" type="url" spellcheck="false" placeholder="http://127.0.0.1:8000"></label>
+      <label>UI token (if set)<input id="uiToken" type="password" autocomplete="off" placeholder="optional"></label>
+    </div>
+    <div class="controls" style="margin-top:12px"><button id="saveConn" style="width:100%">Save connection</button></div>
+  </section>
+
+  <section>
+    <h2>Machine control</h2>
+    <div class="controls">
+      <button id="startBtn">▶ Start</button>
+      <button id="stopBtn" disabled>■ Stop</button>
+    </div>
+    <label class="check"><input type="checkbox" id="closeOnStop"> Close all positions when stopping</label>
+    <div class="controls"><button id="closeBtn" style="width:100%">Close all positions now</button></div>
+    <p id="hint" style="color:var(--muted);font-size:11px;margin-top:12px"></p>
+  </section>
+
+  <section>
+    <h2>Account</h2>
+    <div class="grid">
+      <div class="card"><small>Equity</small><b id="equity">—</b></div>
+      <div class="card"><small>Cash</small><b id="cash">—</b></div>
+      <div class="card"><small>Exposure</small><b id="exposure">—</b></div>
+      <div class="card"><small>Realized PnL</small><b id="pnl">—</b></div>
+      <div class="card"><small>Daily PnL</small><b id="daily">—</b></div>
+      <div class="card"><small>Win rate / trades</small><b id="winrate">—</b></div>
+      <div class="card"><small>Ticks / markets</small><b id="ticks">—</b></div>
+    </div>
+    <h2 style="margin-top:16px">Equity curve</h2>
+    <canvas id="chart"></canvas>
+  </section>
+
+  <section>
+    <h2>Open positions</h2>
+    <div id="positions"><div class="empty">No open positions</div></div>
+  </section>
+
+  <section>
+    <h2>Recent trades</h2>
+    <div id="trades"><div class="empty">No trades yet</div></div>
+  </section>
+
+  <section>
+    <h2>Live log</h2>
+    <div id="logs"></div>
+  </section>
+
+  <section>
+    <h2>Risk settings (apply while running)</h2>
+    <div class="fields" id="fields"></div>
+    <div class="controls" style="margin-top:12px"><button id="saveSettings" style="width:100%">Save settings</button></div>
+  </section>
+
+  <section>
+    <h2>Backtest (recorded ticks)</h2>
+    <div class="controls">
+      <input id="btDays" type="number" value="2" min="0.1" max="30" step="0.5" style="width:80px;background:#0a1016;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:9px">
+      <button id="btRun">Run backtest</button>
+      <select id="btParam" style="background:#0a1016;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:9px">
+        <option value="min_momentum">Sweep momentum</option>
+        <option value="min_imbalance">Sweep imbalance</option>
+        <option value="min_confidence">Sweep confidence</option>
+        <option value="take_profit_pct">Sweep take profit</option>
+      </select>
+      <button id="btSweep">Sweep</button>
+    </div>
+    <pre id="btResult" style="white-space:pre-wrap;color:var(--muted);font-size:11px;margin-top:12px">No backtest run yet. Let the bot record ticks first.</pre>
+  </section>
+
+  <section class="wide">
+    <h2>Tracked markets</h2>
+    <div id="markets"><div class="empty">Start the bot to load markets</div></div>
+  </section>
+</main>
+
+<div id="modal" class="modal hidden">
+  <div>
+    <h2 style="color:var(--red)">Enable LIVE trading?</h2>
+    <p>This will place real orders with real money from the wallet in <code>.env</code>. The bot can lose funds. Strategy signals are experimental and not financial advice.</p>
+    <div class="controls"><button id="confirmLive">I understand — start live</button><button id="cancelLive">Cancel</button></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+const cls = (v) => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
+
+// Local build uses same-origin API. GitHub Pages build defaults to the laptop
+// backend; both can be overridden in the Connection panel and saved locally.
+const ON_PAGES = location.hostname.endsWith('github.io');
+const DEFAULT_API_BASE = ON_PAGES ? 'http://127.0.0.1:8000' : '';
+let API_BASE = localStorage.getItem('polybot.apiBase') ?? DEFAULT_API_BASE;
+let UI_TOKEN = localStorage.getItem('polybot.uiToken') || '';
+$('apiBase').value = API_BASE;
+$('uiToken').value = UI_TOKEN;
+$('pagesNote').classList.toggle('hidden', !ON_PAGES);
+$('saveConn').onclick = () => {
+  API_BASE = $('apiBase').value.trim().replace(/\/$/, '');
+  UI_TOKEN = $('uiToken').value.trim();
+  localStorage.setItem('polybot.apiBase', API_BASE);
+  localStorage.setItem('polybot.uiToken', UI_TOKEN);
+  $('hint').textContent = 'Connection saved to this browser.';
+  refresh();
+};
+
+const FIELD_DEFS = [
+  ['max_trade','Max trade $'], ['max_exposure','Max exposure $'], ['max_positions','Max positions'],
+  ['max_daily_loss_pct','Daily loss %'], ['daily_trade_cap','Daily trade cap'],
+  ['min_momentum','Min momentum'], ['min_imbalance','Min imbalance'], ['min_confidence','Min confidence'],
+  ['entry_z','Entry Z'], ['stop_loss_pct','Stop loss %'], ['take_profit_pct','Take profit %'],
+  ['force_exit_seconds','Force exit sec'], ['poll_seconds','Poll seconds'],
+  ['min_price','Min price'], ['max_price','Max price'], ['max_spread','Max spread']
+];
+$('fields').innerHTML = FIELD_DEFS.map(([k,label]) =>
+  `<label>${label}<input id="f_${k}" type="number" step="any"></label>`).join('');
+
+async function api(path, options = {}) {
+  const headers = {'Content-Type':'application/json'};
+  if (UI_TOKEN) headers['X-Auth-Token'] = UI_TOKEN;
+  const res = await fetch(API_BASE + path, {headers, ...options});
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+function renderStatus(s) {
+  const running = s.status === 'running';
+  $('dot').className = 'dot ' + (running ? 'running' : s.last_error ? 'error' : '');
+  $('statusText').textContent = s.status + (s.last_error ? ' · ' + s.last_error.slice(0,60) : '');
+  $('modeBadge').textContent = s.mode;
+  $('modeBadge').className = 'pill ' + s.mode;
+  $('startBtn').disabled = running || s.status === 'stopping';
+  $('stopBtn').disabled = !running;
+  $('equity').textContent = money(s.equity);
+  $('cash').textContent = money(s.cash);
+  $('exposure').textContent = money(s.exposure);
+  $('pnl').textContent = money(s.realized_pnl);
+  $('pnl').className = cls(s.realized_pnl);
+  $('daily').textContent = money(s.daily_realized_pnl);
+  $('daily').className = cls(s.daily_realized_pnl);
+  $('ticks').textContent = s.ticks_recorded + ' / ' + s.tracked_markets;
+  $('winrate').textContent = s.win_rate + '% / ' + s.trades_today;
+  $('killBanner').classList.toggle('hidden', !s.kill_switch);
+  $('hint').textContent = s.mode === 'live'
+    ? 'LIVE MODE — real orders. Stop the machine at any time.'
+    : 'Paper mode — simulated fills against live order books. No real money at risk.';
+
+  const rows = s.positions.map(p => `<tr><td>${esc(p.question.slice(0,50))}</td><td>${esc(p.category||'—')} ${esc(p.side)}</td>
+    <td>${p.shares.toFixed(1)}</td><td>${money(p.cost)}</td>
+    <td class="${cls(p.unrealized_pnl)}">${money(p.unrealized_pnl)}</td><td>${Math.max(0,p.seconds_to_end).toFixed(0)}s</td></tr>`).join('');
+  $('positions').innerHTML = rows ? `<table><thead><tr><th>Market</th><th>Category / side</th><th>Shares</th><th>Cost</th><th>Unreal.</th><th>Ends in</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No open positions</div>';
+}
+
+function renderTrades(rows) {
+  const body = rows.map(t => `<tr><td>${new Date(t.ts*1000).toLocaleTimeString()}</td>
+    <td>${esc(t.action)}</td><td>${esc(t.side)}</td><td>${esc(String(t.question).slice(0,45))}</td>
+    <td>${money(t.amount)}</td><td class="${cls(t.pnl)}">${t.action==='SELL' ? money(t.pnl) : '—'}</td>
+    <td>${esc(String(t.reason).slice(0,40))}</td></tr>`).join('');
+  $('trades').innerHTML = body ? `<table><thead><tr><th>Time</th><th>Act</th><th>Side</th><th>Market</th><th>Amount</th><th>PnL</th><th>Reason</th></tr></thead><tbody>${body}</tbody></table>` : '<div class="empty">No trades yet</div>';
+}
+
+function renderLogs(rows) {
+  $('logs').innerHTML = rows.slice().reverse().map(e =>
+    `<div class="log ${esc(e.level)}"><span class="ts">${new Date(e.ts*1000).toLocaleTimeString()}</span> ${esc(e.message)}</div>`).join('');
+  $('logs').scrollTop = $('logs').scrollHeight;
+}
+
+function renderMarkets(rows) {
+  const body = rows.filter(m => m.quote).slice(0,30).map(m => {
+    const ends = m.window_end ? Math.max(0, m.window_end - Date.now()/1000) : 0;
+    return `<tr><td>${esc(m.category)} ${esc(m.asset)}</td><td>${esc(String(m.question).slice(0,58))}</td>
+    <td>${m.quote.mid.toFixed(3)}</td><td>${m.quote.spread.toFixed(3)}</td>
+    <td>${m.quote.imbalance.toFixed(2)}</td><td>${ends ? ends.toFixed(0)+'s' : '—'}</td></tr>`;
+  }).join('');
+  $('markets').innerHTML = body ? `<table><thead><tr><th>Category</th><th>Market</th><th>Up mid</th><th>Spread</th><th>Imbalance</th><th>Ends</th></tr></thead><tbody>${body}</tbody></table>` : '<div class="empty">No live quotes available</div>';
+}
+
+function drawChart(points) {
+  const canvas = $('chart'), ctx = canvas.getContext('2d');
+  const w = canvas.width = canvas.clientWidth * devicePixelRatio;
+  const h = canvas.height = canvas.clientHeight * devicePixelRatio;
+  ctx.clearRect(0,0,w,h);
+  if (points.length < 2) return;
+  const values = points.map(p => p.equity);
+  const lo = Math.min(...values), hi = Math.max(...values), span = hi-lo || 1;
+  ctx.beginPath();
+  points.forEach((p,i) => {
+    const x = i/(points.length-1)*w, y = h - ((p.equity-lo)/span)*(h-14) - 7;
+    i ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
+  });
+  ctx.strokeStyle = hi >= lo ? '#2ee6a8' : '#ff5c7a'; ctx.lineWidth = 2*devicePixelRatio; ctx.stroke();
+}
+
+async function refresh() {
+  try {
+    const [s, trades, logs, equity, config] = await Promise.all([
+      api('/api/status'), api('/api/trades?limit=60'), api('/api/logs?limit=120'),
+      api('/api/equity?limit=200'), api('/api/config')
+    ]);
+    renderStatus(s); renderTrades(trades); renderLogs(logs); drawChart(equity);
+    FIELD_DEFS.forEach(([k]) => { if (document.activeElement !== $('f_'+k)) $('f_'+k).value = config[k]; });
+  } catch (e) { $('statusText').textContent = 'API error: ' + e.message; }
+}
+
+async function doStart(confirmed = false) {
+  try { await api('/api/start', {method:'POST', body:JSON.stringify({confirm:confirmed})}); }
+  catch (e) {
+    if (e.message.includes('confirmation')) { $('modal').classList.remove('hidden'); return; }
+    alert(e.message);
+  }
+  refresh();
+}
+
+$('startBtn').onclick = () => doStart(false);
+$('confirmLive').onclick = async () => { $('modal').classList.add('hidden'); await doStart(true); };
+$('cancelLive').onclick = () => $('modal').classList.add('hidden');
+$('stopBtn').onclick = async () => {
+  await api('/api/stop', {method:'POST', body:JSON.stringify({close_positions:$('closeOnStop').checked})});
+  refresh();
+};
+$('closeBtn').onclick = async () => { await api('/api/close-all', {method:'POST', body:'{}'}); refresh(); };
+$('saveSettings').onclick = async () => {
+  const body = {};
+  FIELD_DEFS.forEach(([k]) => { const v = parseFloat($('f_'+k).value); if (!isNaN(v)) body[k] = v; });
+  await api('/api/settings', {method:'POST', body:JSON.stringify(body)}); refresh();
+};
+$('btRun').onclick = async () => {
+  const r = await api('/api/backtest?days=' + $('btDays').value);
+  $('btResult').textContent = JSON.stringify(r, null, 2);
+};
+$('btSweep').onclick = async () => {
+  const r = await api('/api/backtest/sweep?param=' + $('btParam').value + '&days=' + $('btDays').value);
+  $('btResult').textContent = JSON.stringify(r, null, 2);
+};
+
+refresh();
+setInterval(refresh, 2500);
+setInterval(async () => {
+  try { renderMarkets(await api('/api/markets')); } catch(e) {}
+}, 10000);
+</script>
+</body>
+</html>

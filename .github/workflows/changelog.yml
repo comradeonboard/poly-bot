@@ -1,0 +1,59 @@
+name: Append README update log
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  changelog:
+    # Guard against the bot's own commit re-triggering this workflow.
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Collect commit subjects since previous push
+        id: note
+        shell: bash
+        run: |
+          before="${{ github.event.before }}"
+          if [ -n "$before" ] && [ "$before" != "0000000000000000000000000000000000000000" ]; then
+            notes=$(git log --no-merges --pretty=format:'- %s' "$before..${{ github.sha }}" | head -20)
+          else
+            notes='- Initial build'
+          fi
+          {
+            echo 'message<<EOF'
+            echo "Push ${GITHUB_SHA::7}"
+            echo 'EOF'
+            echo 'notes<<EOF'
+            echo "$notes"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Append to README Update Log
+        env:
+          UPDATE_MESSAGE: ${{ steps.note.outputs.message }}
+          UPDATE_NOTES: ${{ steps.note.outputs.notes }}
+        run: python scripts/log-update.py
+
+      - name: Commit if README changed
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- README.md; then
+            git add README.md
+            git commit -m "docs: append update log [skip ci]"
+            git push
+          fi
