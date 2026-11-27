@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -25,7 +26,13 @@ settings = Settings.from_env()
 storage = Storage(BASE_DIR / "data" / "polybot.db")
 engine = BotEngine(settings, storage)
 
-app = FastAPI(title="Poly Bot Control", docs_url="/docs", redoc_url=None)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    yield
+    await engine.shutdown()
+
+
+app = FastAPI(title="Poly Bot Control", docs_url="/docs", redoc_url=None, lifespan=lifespan)
 
 # The same UI is served locally and from GitHub Pages. Pages needs CORS to reach
 # the backend running on this laptop (or a tunneled URL configured in the UI).
@@ -74,9 +81,9 @@ class SettingsUpdate(BaseModel):
     daily_trade_cap: Optional[int] = None
 
 
-@app.on_event("shutdown")
-async def on_shutdown() -> None:
-    await engine.shutdown()
+@app.get("/health")
+async def health(_: None = Depends(require_token)):
+    return {"ok": True, "status": engine.status, "mode": settings.mode}
 
 
 @app.get("/")

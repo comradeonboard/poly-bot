@@ -18,7 +18,9 @@ load_dotenv(BASE_DIR / ".env")
 def _get(name: str, default, cast=str):
     raw = os.getenv(name)
     if raw is None or raw == "":
-        return default
+        # Apply the cast to the default too: bool("false") would be True and
+        # would leave live trading unlocked when PB_ALLOW_LIVE is unset.
+        return cast(default)
     try:
         return cast(raw)
     except (TypeError, ValueError):
