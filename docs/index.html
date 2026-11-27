@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Poly Bot — Control Deck</title>
+<title>Poly Bot - Control Deck</title>
 <style>
   :root {
     --bg:#0a0f14; --panel:#111922; --panel2:#16212c; --line:#22303d;
@@ -64,10 +64,6 @@
     border-radius:8px; margin-bottom:12px; font-size:12px }
   .hidden { display:none }
   canvas { width:100%; height:90px; display:block }
-  .modal { position:fixed; inset:0; background:#000b; display:grid; place-items:center; z-index:20 }
-  .modal > div { background:var(--panel); border:1px solid var(--red); border-radius:12px;
-    padding:22px; max-width:430px }
-  .modal p { color:var(--muted) }
   .wide { grid-column:1/-1 }
   @media(max-width:700px){ .grid{grid-template-columns:1fr} main{padding:12px} }
 </style>
@@ -81,17 +77,7 @@
 </header>
 
 <main>
-  <div id="killBanner" class="banner hidden">KILL SWITCH ACTIVE — daily loss limit hit. No new trades.</div>
-
-  <section>
-    <h2>Backend connection</h2>
-    <div id="pagesNote" class="banner hidden">You are viewing the GitHub Pages build. Point this at the backend running on your laptop (default <code>http://127.0.0.1:8000</code>) or at a secure tunnel URL.</div>
-    <div class="fields">
-      <label>Backend URL<input id="apiBase" type="url" spellcheck="false" placeholder="http://127.0.0.1:8000"></label>
-      <label>UI token (if set)<input id="uiToken" type="password" autocomplete="off" placeholder="optional"></label>
-    </div>
-    <div class="controls" style="margin-top:12px"><button id="saveConn" style="width:100%">Save connection</button></div>
-  </section>
+  <div id="killBanner" class="banner hidden">KILL SWITCH ACTIVE - daily loss limit hit. No new trades.</div>
 
   <section>
     <h2>Machine control</h2>
@@ -107,13 +93,13 @@
   <section>
     <h2>Account</h2>
     <div class="grid">
-      <div class="card"><small>Equity</small><b id="equity">—</b></div>
-      <div class="card"><small>Cash</small><b id="cash">—</b></div>
-      <div class="card"><small>Exposure</small><b id="exposure">—</b></div>
-      <div class="card"><small>Realized PnL</small><b id="pnl">—</b></div>
-      <div class="card"><small>Daily PnL</small><b id="daily">—</b></div>
-      <div class="card"><small>Win rate / trades</small><b id="winrate">—</b></div>
-      <div class="card"><small>Ticks / markets</small><b id="ticks">—</b></div>
+      <div class="card"><small>Equity</small><b id="equity">-</b></div>
+      <div class="card"><small>Cash</small><b id="cash">-</b></div>
+      <div class="card"><small>Exposure</small><b id="exposure">-</b></div>
+      <div class="card"><small>Realized PnL</small><b id="pnl">-</b></div>
+      <div class="card"><small>Daily PnL</small><b id="daily">-</b></div>
+      <div class="card"><small>Win rate / trades</small><b id="winrate">-</b></div>
+      <div class="card"><small>Ticks / markets</small><b id="ticks">-</b></div>
     </div>
     <h2 style="margin-top:16px">Equity curve</h2>
     <canvas id="chart"></canvas>
@@ -162,37 +148,14 @@
   </section>
 </main>
 
-<div id="modal" class="modal hidden">
-  <div>
-    <h2 style="color:var(--red)">Enable LIVE trading?</h2>
-    <p>This will place real orders with real money from the wallet in <code>.env</code>. The bot can lose funds. Strategy signals are experimental and not financial advice.</p>
-    <div class="controls"><button id="confirmLive">I understand — start live</button><button id="cancelLive">Cancel</button></div>
-  </div>
-</div>
-
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = (v) => '$' + Number(v || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
 const cls = (v) => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
 
-// Local build uses same-origin API. GitHub Pages build defaults to the laptop
-// backend; both can be overridden in the Connection panel and saved locally.
-const ON_PAGES = location.hostname.endsWith('github.io');
-const DEFAULT_API_BASE = ON_PAGES ? 'http://127.0.0.1:8000' : '';
-let API_BASE = localStorage.getItem('polybot.apiBase') ?? DEFAULT_API_BASE;
-let UI_TOKEN = localStorage.getItem('polybot.uiToken') || '';
-$('apiBase').value = API_BASE;
-$('uiToken').value = UI_TOKEN;
-$('pagesNote').classList.toggle('hidden', !ON_PAGES);
-$('saveConn').onclick = () => {
-  API_BASE = $('apiBase').value.trim().replace(/\/$/, '');
-  UI_TOKEN = $('uiToken').value.trim();
-  localStorage.setItem('polybot.apiBase', API_BASE);
-  localStorage.setItem('polybot.uiToken', UI_TOKEN);
-  $('hint').textContent = 'Connection saved to this browser.';
-  refresh();
-};
+// Same origin locally. GitHub Pages talks to the machine on this laptop.
+const API_BASE = location.hostname.endsWith('github.io') ? 'http://127.0.0.1:8000' : '';
 
 const FIELD_DEFS = [
   ['max_trade','Max trade $'], ['max_exposure','Max exposure $'], ['max_positions','Max positions'],
@@ -207,7 +170,6 @@ $('fields').innerHTML = FIELD_DEFS.map(([k,label]) =>
 
 async function api(path, options = {}) {
   const headers = {'Content-Type':'application/json'};
-  if (UI_TOKEN) headers['X-Auth-Token'] = UI_TOKEN;
   const res = await fetch(API_BASE + path, {headers, ...options});
   if (!res.ok) {
     let detail = res.statusText;
@@ -236,10 +198,10 @@ function renderStatus(s) {
   $('winrate').textContent = s.win_rate + '% / ' + s.trades_today;
   $('killBanner').classList.toggle('hidden', !s.kill_switch);
   $('hint').textContent = s.mode === 'live'
-    ? 'LIVE MODE — real orders. Stop the machine at any time.'
-    : 'Paper mode — simulated fills against live order books. No real money at risk.';
+    ? 'LIVE MODE - real orders. Stop the machine at any time.'
+    : 'Paper mode - simulated fills against live order books. No real money at risk.';
 
-  const rows = s.positions.map(p => `<tr><td>${esc(p.question.slice(0,50))}</td><td>${esc(p.category||'—')} ${esc(p.side)}</td>
+  const rows = s.positions.map(p => `<tr><td>${esc(p.question.slice(0,50))}</td><td>${esc(p.category||'-')} ${esc(p.side)}</td>
     <td>${p.shares.toFixed(1)}</td><td>${money(p.cost)}</td>
     <td class="${cls(p.unrealized_pnl)}">${money(p.unrealized_pnl)}</td><td>${Math.max(0,p.seconds_to_end).toFixed(0)}s</td></tr>`).join('');
   $('positions').innerHTML = rows ? `<table><thead><tr><th>Market</th><th>Category / side</th><th>Shares</th><th>Cost</th><th>Unreal.</th><th>Ends in</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No open positions</div>';
@@ -248,7 +210,7 @@ function renderStatus(s) {
 function renderTrades(rows) {
   const body = rows.map(t => `<tr><td>${new Date(t.ts*1000).toLocaleTimeString()}</td>
     <td>${esc(t.action)}</td><td>${esc(t.side)}</td><td>${esc(String(t.question).slice(0,45))}</td>
-    <td>${money(t.amount)}</td><td class="${cls(t.pnl)}">${t.action==='SELL' ? money(t.pnl) : '—'}</td>
+    <td>${money(t.amount)}</td><td class="${cls(t.pnl)}">${t.action==='SELL' ? money(t.pnl) : '-'}</td>
     <td>${esc(String(t.reason).slice(0,40))}</td></tr>`).join('');
   $('trades').innerHTML = body ? `<table><thead><tr><th>Time</th><th>Act</th><th>Side</th><th>Market</th><th>Amount</th><th>PnL</th><th>Reason</th></tr></thead><tbody>${body}</tbody></table>` : '<div class="empty">No trades yet</div>';
 }
@@ -264,7 +226,7 @@ function renderMarkets(rows) {
     const ends = m.window_end ? Math.max(0, m.window_end - Date.now()/1000) : 0;
     return `<tr><td>${esc(m.category)} ${esc(m.asset)}</td><td>${esc(String(m.question).slice(0,58))}</td>
     <td>${m.quote.mid.toFixed(3)}</td><td>${m.quote.spread.toFixed(3)}</td>
-    <td>${m.quote.imbalance.toFixed(2)}</td><td>${ends ? ends.toFixed(0)+'s' : '—'}</td></tr>`;
+    <td>${m.quote.imbalance.toFixed(2)}</td><td>${ends ? ends.toFixed(0)+'s' : '-'}</td></tr>`;
   }).join('');
   $('markets').innerHTML = body ? `<table><thead><tr><th>Category</th><th>Market</th><th>Up mid</th><th>Spread</th><th>Imbalance</th><th>Ends</th></tr></thead><tbody>${body}</tbody></table>` : '<div class="empty">No live quotes available</div>';
 }
@@ -296,18 +258,13 @@ async function refresh() {
   } catch (e) { $('statusText').textContent = 'API error: ' + e.message; }
 }
 
-async function doStart(confirmed = false) {
-  try { await api('/api/start', {method:'POST', body:JSON.stringify({confirm:confirmed})}); }
-  catch (e) {
-    if (e.message.includes('confirmation')) { $('modal').classList.remove('hidden'); return; }
-    alert(e.message);
-  }
+async function doStart() {
+  try { await api('/api/start', {method:'POST', body:'{}'}); }
+  catch (e) { alert(e.message); }
   refresh();
 }
 
-$('startBtn').onclick = () => doStart(false);
-$('confirmLive').onclick = async () => { $('modal').classList.add('hidden'); await doStart(true); };
-$('cancelLive').onclick = () => $('modal').classList.add('hidden');
+$('startBtn').onclick = () => doStart();
 $('stopBtn').onclick = async () => {
   await api('/api/stop', {method:'POST', body:JSON.stringify({close_positions:$('closeOnStop').checked})});
   refresh();

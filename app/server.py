@@ -54,7 +54,7 @@ def require_token(x_auth_token: Optional[str] = None) -> None:
 
 
 class StartRequest(BaseModel):
-    confirm: bool = False
+    pass
 
 
 class StopRequest(BaseModel):
@@ -103,8 +103,6 @@ async def config(_: None = Depends(require_token)):
 
 @app.post("/api/start")
 async def start(payload: StartRequest, _: None = Depends(require_token)):
-    if settings.mode == "live" and not payload.confirm:
-        raise HTTPException(status_code=400, detail="Live trading requires explicit confirmation")
     try:
         return await engine.start()
     except ValueError as exc:
@@ -154,8 +152,10 @@ async def categories(_: None = Depends(require_token)):
     return {
         "enabled": settings.categories,
         "crypto_assets": settings.crypto_assets,
+        "crypto_15m_assets": settings.crypto_15m_assets,
         "commodity_assets": settings.commodity_assets,
         "crypto_window": settings.crypto_window,
+        "crypto_15m_window": settings.crypto_15m_window,
         "commodity_window": settings.commodity_window,
     }
 

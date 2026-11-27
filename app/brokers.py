@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .config import Settings
+from .maker import Inventory
 from .models import Market, Position, Quote, Trade, new_id
 
 if TYPE_CHECKING:
@@ -70,6 +71,8 @@ class PaperBroker:
         self.cash = settings.bankroll
         self.realized_pnl = 0.0
         self.positions: dict[str, Position] = {}
+        self.inventories: dict[str, Inventory] = {}
+        self.orders: dict[str, dict[str, tuple[float, float]]] = {}
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         self.load()
 
@@ -83,6 +86,9 @@ class PaperBroker:
             self.positions = {
                 key: Position(**value) for key, value in state.get("positions", {}).items()
             }
+            self.inventories = {
+                key: Inventory(**value) for key, value in state.get("inventories", {}).items()
+            }
         except (OSError, ValueError, TypeError) as exc:
             log.warning("Could not load paper state: %s", exc)
 
@@ -91,6 +97,7 @@ class PaperBroker:
             "cash": self.cash,
             "realized_pnl": self.realized_pnl,
             "positions": {key: asdict(value) for key, value in self.positions.items()},
+            "inventories": {key: asdict(value) for key, value in self.inventories.items()},
         }
         tmp = self.state_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(state, indent=2))
@@ -177,10 +184,78 @@ class PaperBroker:
                 total += position.shares * quote.no_bid
             else:
                 total += position.shares * (quote.yes_bid + quote.no_bid)
+        for market_id, inventory in self.inventories.items():
+            data = inventory.to_dict(quotes.get(market_id))
+            total += data["mark"]
         return total
 
     def exposure(self) -> float:
-        return sum(position.cost for position in self.positions.values())
+        return sum(position.cost for position in self.positions.values()) + sum(
+            inventory.exposure for inventory in self.inventories.values()
+        )
+
+    async def place_quotes(
+        self, market: Market, yes_price: float, no_price: float, size: float, quote: Quote
+    ) -> None:
+        self.orders[market.id] = {"YES": (yes_price, size), "NO": (no_price, size)}
+
+    async def sync_fills(self, market: Market, inventory: Inventory, quote: Quote) -> float:
+        filled = 0.0
+        for side, (price, size) in self.orders.get(market.id, {}).items():
+            best_ask = quote.yes_ask if side == "YES" else quote.no_ask
+            best_size = quote.yes_ask_size if side == "YES" else quote.no_ask_size
+            if price > 0 and best_ask <= price:
+                shares = min(size, max(1.0, best_size * 0.25))
+                cost = shares * price
+                if cost <= self.cash:
+                    inventory.add(side, shares, cost)
+                    self.cash -= cost
+                    filled += cost
+                    log.info("PAPER MAKER FILL %s %s %.2f @ %.2f", market.id, side, shares, price)
+        self.orders.pop(market.id, None)
+        if filled:
+            self.save()
+        return filled
+
+    async def cancel_quotes(self, market: Market) -> None:
+        self.orders.pop(market.id, None)
+
+    async def merge(self, market: Market, inventory: Inventory) -> float:
+        pairs = inventory.pairs
+        if pairs <= 0:
+            return 0.0
+        pnl = inventory.merge()
+        self.cash += pairs
+        self.realized_pnl += pnl
+        self.save()
+        log.info("PAPER MERGE %s %.2f pairs pnl %.2f", market.id, pairs, pnl)
+        return pnl
+
+    async def close_inventory(
+        self, market: Market, inventory: Inventory, quote: Quote, reason: str
+    ) -> float:
+        await self.cancel_quotes(market)
+        pnl = await self.merge(market, inventory)
+        residual = inventory.residual
+        if abs(residual) >= 1:
+            side = "YES" if residual > 0 else "NO"
+            filled, price, proceeds = _walk_sell(
+                self._levels(quote, side, "sell"), abs(residual)
+            )
+            if filled > 0 and proceeds > 0:
+                cost = inventory.yes_cost if side == "YES" else inventory.no_cost
+                pnl += proceeds - cost
+                self.cash += proceeds
+                self.realized_pnl += proceeds - cost
+                if side == "YES":
+                    inventory.yes_shares = 0.0
+                    inventory.yes_cost = 0.0
+                else:
+                    inventory.no_shares = 0.0
+                    inventory.no_cost = 0.0
+                log.info("PAPER MAKER EXIT %s %s %.2f @ %.2f", market.id, side, filled, price)
+        self.save()
+        return pnl
 
     async def close(self) -> None:
         self.save()
@@ -194,6 +269,8 @@ class LiveBroker:
         self.client = None
         self.realized_pnl = 0.0
         self.positions: dict[str, Position] = {}
+        self.inventories: dict[str, Inventory] = {}
+        self.orders: dict[str, dict[str, tuple[str, float, float]]] = {}
         self.cash = 0.0
 
     async def _ensure_client(self):
@@ -211,6 +288,11 @@ class LiveBroker:
         self.client = await AsyncSecureClient.create(**kwargs)
         log.info("Live CLOB client authenticated")
         return self.client
+
+    async def _sync_cash(self) -> None:
+        client = await self._ensure_client()
+        balance = await client.get_balance_allowance(asset_type="COLLATERAL")
+        self.cash = float(getattr(balance, "balance", 0.0))
 
     async def buy(
         self, market: Market, side: str, amount: float, quote: Quote, reason: str
@@ -298,11 +380,146 @@ class LiveBroker:
             amount=proceeds, mode="live", pnl=pnl, reason=reason,
         )
 
+    async def place_quotes(
+        self, market: Market, yes_price: float, no_price: float, size: float, quote: Quote
+    ) -> None:
+        client = await self._ensure_client()
+        await self.cancel_quotes(market)
+        orders: dict[str, tuple[str, float, float]] = {}
+        for side, price, asset_id in (
+            ("YES", yes_price, market.yes_token),
+            ("NO", no_price, market.no_token),
+        ):
+            if price <= 0 or not asset_id:
+                continue
+            try:
+                response = await client.place_limit_order(
+                    asset_id=asset_id,
+                    price=f"{price:.2f}",
+                    size=f"{size:.2f}",
+                    side="BUY",
+                    post_only=True,
+                )
+            except Exception as exc:
+                raise BrokerError(f"live quote failed for {side}: {exc}") from exc
+            if not getattr(response, "ok", False):
+                log.warning("Live quote rejected for %s: %s", side, getattr(response, "message", ""))
+                continue
+            order_id = str(getattr(response, "order_id", ""))
+            if order_id:
+                orders[side] = (order_id, price, 0.0)
+        if orders:
+            self.orders[market.id] = orders
+            log.info("LIVE QUOTES %s %s", market.id, {k: v[1] for k, v in orders.items()})
+
+    async def sync_fills(self, market: Market, inventory: Inventory, quote: Quote) -> float:
+        orders = self.orders.get(market.id)
+        if not orders:
+            await self._sync_cash()
+            return 0.0
+        client = await self._ensure_client()
+        filled_cost = 0.0
+        active: dict[str, tuple[str, float, float]] = {}
+        for side, (order_id, price, seen) in orders.items():
+            try:
+                order = await client.get_order(order_id=order_id)
+            except Exception as exc:
+                log.warning("Could not read live order %s: %s", order_id, exc)
+                active[side] = (order_id, price, seen)
+                continue
+            matched = float(getattr(order, "size_matched", 0.0) or 0.0)
+            new_shares = max(0.0, matched - seen)
+            if new_shares > 0:
+                cost = new_shares * price
+                inventory.add(side, new_shares, cost)
+                filled_cost += cost
+                log.info("LIVE MAKER FILL %s %s %.2f @ %.2f", market.id, side, new_shares, price)
+            status = str(getattr(order, "status", "")).upper()
+            if status not in {"FILLED", "CANCELED", "CANCELLED", "EXPIRED"}:
+                active[side] = (order_id, price, matched)
+        if active:
+            self.orders[market.id] = active
+        else:
+            self.orders.pop(market.id, None)
+        await self._sync_cash()
+        return filled_cost
+
+    async def cancel_quotes(self, market: Market) -> None:
+        orders = self.orders.pop(market.id, None)
+        if not orders or self.client is None:
+            return
+        ids = [order_id for order_id, _, _ in orders.values()]
+        try:
+            await self.client.cancel_orders(order_ids=ids)
+        except Exception as exc:  # pragma: no cover
+            log.warning("Live quote cancel failed for %s: %s", market.id, exc)
+
+    async def merge(self, market: Market, inventory: Inventory) -> float:
+        pairs = int(inventory.pairs)
+        if pairs < 1 or not market.condition_id:
+            return 0.0
+        client = await self._ensure_client()
+        try:
+            handle = await client.merge_positions(
+                condition_id=market.condition_id, amount=pairs
+            )
+            await handle.wait()
+        except Exception as exc:
+            raise BrokerError(f"live merge failed for {market.id}: {exc}") from exc
+        pnl = inventory.merge(pairs)
+        await self._sync_cash()
+        log.info("LIVE MERGE %s %.2f pairs pnl %.2f", market.id, pairs, pnl)
+        return pnl
+
+    async def close_inventory(
+        self, market: Market, inventory: Inventory, quote: Quote, reason: str
+    ) -> float:
+        await self.cancel_quotes(market)
+        pnl = await self.merge(market, inventory)
+        residual = inventory.residual
+        if abs(residual) >= 1:
+            side = "YES" if residual > 0 else "NO"
+            asset_id = market.yes_token if side == "YES" else market.no_token
+            cost = inventory.yes_cost if side == "YES" else inventory.no_cost
+            client = await self._ensure_client()
+            try:
+                response = await client.place_market_order(
+                    asset_id=asset_id,
+                    side="SELL",
+                    shares=f"{abs(residual):.2f}",
+                    min_price="0.01",
+                    order_type="FAK",
+                )
+            except Exception as exc:
+                raise BrokerError(f"live maker exit failed for {market.id}: {exc}") from exc
+            if not getattr(response, "ok", False):
+                raise BrokerError(
+                    f"live maker exit rejected for {market.id}: "
+                    f"{getattr(response, 'message', 'unknown')}"
+                )
+            proceeds = _dec(getattr(response, "taking_amount", 0)) / Decimal(1_000_000)
+            pnl += float(proceeds) - cost
+            self.realized_pnl += float(proceeds) - cost
+            if side == "YES":
+                inventory.yes_shares = 0.0
+                inventory.yes_cost = 0.0
+            else:
+                inventory.no_shares = 0.0
+                inventory.no_cost = 0.0
+            log.info("LIVE MAKER EXIT %s %s %.2f", market.id, side, abs(residual))
+        await self._sync_cash()
+        return pnl
+
     def equity(self, quotes: dict[str, Quote]) -> float:
-        return sum(position.cost for position in self.positions.values()) + self.cash
+        total = self.cash + sum(position.cost for position in self.positions.values())
+        for market_id, inventory in self.inventories.items():
+            total += inventory.to_dict(quotes.get(market_id))["mark"]
+        return total
 
     def exposure(self) -> float:
-        return sum(position.cost for position in self.positions.values())
+        return sum(position.cost for position in self.positions.values()) + sum(
+            inventory.exposure for inventory in self.inventories.values()
+        )
 
     async def close(self) -> None:
         if self.client is not None:

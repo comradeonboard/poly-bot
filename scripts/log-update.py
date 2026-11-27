@@ -22,7 +22,7 @@ def main() -> None:
     notes = os.getenv("UPDATE_NOTES", "").strip() or "- See commit history for details."
     date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 
-    entry = f"### {date} — {message}\n\n{notes}\n\n"
+    entry = f"### {date} - {message}\n\n{notes}\n\n"
 
     if HEADING not in text:
         README.write_text(text.rstrip() + f"\n\n{HEADING}\n\n{entry}")

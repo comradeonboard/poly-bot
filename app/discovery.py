@@ -162,6 +162,11 @@ class MarketDiscovery:
         if "crypto_5m" in enabled:
             for asset in self.settings.crypto_assets:
                 tasks.append(self._window_markets(asset, self.settings.crypto_window, "crypto_5m"))
+        if "crypto_15m" in enabled:
+            for asset in self.settings.crypto_15m_assets:
+                tasks.append(
+                    self._window_markets(asset, self.settings.crypto_15m_window, "crypto_15m")
+                )
         if "commodity_15m" in enabled:
             for asset in self.settings.commodity_assets:
                 tasks.append(

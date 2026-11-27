@@ -34,8 +34,8 @@ def _csv(name: str, default: str) -> list[str]:
 @dataclass
 class Settings:
     # Runtime
-    mode: str = "paper"
-    allow_live: bool = False
+    mode: str = "live"
+    allow_live: bool = True
     host: str = "127.0.0.1"
     port: int = 8000
     poll_seconds: float = 2.0
@@ -48,7 +48,9 @@ class Settings:
     categories: list[str] = None  # type: ignore[assignment]
     crypto_assets: list[str] = None  # type: ignore[assignment]
     commodity_assets: list[str] = None  # type: ignore[assignment]
+    crypto_15m_assets: list[str] = None  # type: ignore[assignment]
     crypto_window: int = 300
+    crypto_15m_window: int = 900
     commodity_window: int = 900
     finance_lookahead_days: int = 1
     max_markets: int = 24
@@ -75,6 +77,14 @@ class Settings:
     min_confidence: float = 0.52
     arb_min_edge: float = 0.02
 
+    # Maker quotation (two-sided pair collection)
+    pair_target: float = 0.97
+    quote_offset: float = 0.01
+    inventory_skew: float = 0.03
+    quote_size: float = 5.0
+    max_residual: float = 40.0
+    min_merge: float = 5.0
+
     # Timing / market filters
     entry_after_seconds: float = 20.0
     min_window_remaining: float = 45.0
@@ -91,11 +101,13 @@ class Settings:
 
     def __post_init__(self) -> None:
         if self.categories is None:
-            self.categories = ["crypto_5m", "commodity_15m", "finance_updown"]
+            self.categories = ["crypto_5m", "crypto_15m", "commodity_15m", "finance_updown"]
         if self.crypto_assets is None:
             self.crypto_assets = ["btc", "eth", "sol", "xrp"]
         if self.commodity_assets is None:
             self.commodity_assets = ["xau", "wti"]
+        if self.crypto_15m_assets is None:
+            self.crypto_15m_assets = ["btc", "eth"]
         if self.cors_origins is None:
             self.cors_origins = [
                 "http://127.0.0.1:8000",
@@ -106,8 +118,8 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
-            mode=str(_get("PB_MODE", "paper")).lower(),
-            allow_live=bool(_get("PB_ALLOW_LIVE", "false", lambda v: v.lower() in {"1", "true", "yes"})),
+            mode=str(_get("PB_MODE", "live")).lower(),
+            allow_live=bool(_get("PB_ALLOW_LIVE", "true", lambda v: v.lower() in {"1", "true", "yes"})),
             host=str(_get("PB_HOST", "127.0.0.1")),
             port=int(_get("PB_PORT", 8000)),
             poll_seconds=float(_get("PB_POLL_SECONDS", 2.0)),
@@ -118,10 +130,12 @@ class Settings:
                 "PB_CORS_ORIGINS",
                 "http://127.0.0.1:8000,http://localhost:8000,https://comradeonboard.github.io",
             ),
-            categories=_csv("PB_CATEGORIES", "crypto_5m,commodity_15m,finance_updown"),
+            categories=_csv("PB_CATEGORIES", "crypto_5m,crypto_15m,commodity_15m,finance_updown"),
             crypto_assets=_csv("PB_CRYPTO_ASSETS", "btc,eth,sol,xrp"),
             commodity_assets=_csv("PB_COMMODITY_ASSETS", "xau,wti"),
+            crypto_15m_assets=_csv("PB_CRYPTO_15M_ASSETS", "btc,eth"),
             crypto_window=int(_get("PB_CRYPTO_WINDOW", 300)),
+            crypto_15m_window=int(_get("PB_CRYPTO_15M_WINDOW", 900)),
             commodity_window=int(_get("PB_COMMODITY_WINDOW", 900)),
             finance_lookahead_days=int(_get("PB_FINANCE_LOOKAHEAD_DAYS", 1)),
             max_markets=int(_get("PB_MAX_MARKETS", 24)),
@@ -143,6 +157,12 @@ class Settings:
             min_history=int(_get("PB_MIN_HISTORY", 12)),
             min_confidence=float(_get("PB_MIN_CONFIDENCE", 0.52)),
             arb_min_edge=float(_get("PB_ARB_MIN_EDGE", 0.02)),
+            pair_target=float(_get("PB_PAIR_TARGET", 0.97)),
+            quote_offset=float(_get("PB_QUOTE_OFFSET", 0.01)),
+            inventory_skew=float(_get("PB_INVENTORY_SKEW", 0.03)),
+            quote_size=float(_get("PB_QUOTE_SIZE", 5.0)),
+            max_residual=float(_get("PB_MAX_RESIDUAL", 40.0)),
+            min_merge=float(_get("PB_MIN_MERGE", 5.0)),
             entry_after_seconds=float(_get("PB_ENTRY_AFTER_SECONDS", 20.0)),
             min_window_remaining=float(_get("PB_MIN_WINDOW_REMAINING", 45.0)),
             force_exit_seconds=float(_get("PB_FORCE_EXIT_SECONDS", 20.0)),

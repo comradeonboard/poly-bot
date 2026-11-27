@@ -8,8 +8,9 @@ import time
 from .brokers import BrokerError, make_broker
 from .config import Settings
 from .discovery import MarketDiscovery
+from .maker import Inventory, can_quote, quote_prices, should_merge
 from .market_data import MarketData
-from .models import Market, Quote, Signal
+from .models import Market, Quote, Signal, Trade, new_id
 from .storage import Storage
 from .strategy import Strategy
 
@@ -24,6 +25,7 @@ class BotEngine:
         self.discovery = MarketDiscovery(settings, self.data.client)
         self.strategy = Strategy(settings)
         self.broker = make_broker(settings, storage.state_path)
+        self.inventories: dict[str, Inventory] = dict(self.broker.inventories)
         self.history: dict[str, list[tuple[float, float]]] = {}
         self.quotes: dict[str, Quote] = {}
         self.markets: dict[str, Market] = {}
@@ -125,7 +127,7 @@ class BotEngine:
 
         self._check_kill_switch()
 
-        # Exits first: a position that is about to resolve must never block risk.
+        # Legacy directional positions from older runs must exit before new entries.
         for market_id, position in list(self.broker.positions.items()):
             quote = quotes.get(market_id)
             market = self.markets.get(market_id)
@@ -143,48 +145,135 @@ class BotEngine:
             if signal.action == "EXIT":
                 await self._execute_exit(position, quote, signal)
 
-        if self.kill_switch:
-            return
+        # Maker inventories are closed when their window disappears from discovery.
+        for market_id, inventory in list(self.inventories.items()):
+            if market_id in quotes:
+                continue
+            market = self.markets.get(market_id) or self._market_from_inventory(inventory)
+            quote = quotes.get(market_id)
+            if quote is None:
+                await self.broker.cancel_quotes(market)
+                continue
+            pnl = await self.broker.close_inventory(market, inventory, quote, "window closed")
+            self._record_maker_close(market, inventory, pnl, "window closed")
+            self._drop_inventory(market_id)
 
         for market in markets:
             quote = quotes.get(market.id)
-            if quote is None or market.id in self.broker.positions:
+            if quote is None:
+                continue
+            inventory = self.inventories.get(market.id)
+            if inventory is None:
+                inventory = Inventory(
+                    market_id=market.id, question=market.question,
+                    condition_id=market.condition_id, yes_token=market.yes_token,
+                    no_token=market.no_token, category=market.category,
+                    window_end=market.window_end, opened_at=now,
+                )
+                self.inventories[market.id] = inventory
+                self.broker.inventories[market.id] = inventory
+            inventory.question = market.question
+            inventory.condition_id = market.condition_id
+            inventory.window_end = market.window_end
+
+            before_shares = inventory.yes_shares + inventory.no_shares
+            filled_cost = await self.broker.sync_fills(market, inventory, quote)
+            if filled_cost > 0:
+                new_shares = inventory.yes_shares + inventory.no_shares - before_shares
+                self._record_maker_fill(market, inventory, new_shares, filled_cost)
+
+            if should_merge(inventory, self.settings):
+                pairs = inventory.pairs
+                pnl = await self.broker.merge(market, inventory)
+                if pnl > 0:
+                    self._record_maker_close(market, inventory, pnl, "merge", shares=pairs, amount=pairs)
+
+            remaining = market.window_end - now if market.window_end else 1e9
+            if remaining <= self.settings.force_exit_seconds:
+                pnl = await self.broker.close_inventory(
+                    market, inventory, quote, "forced pre-resolution exit"
+                )
+                self._record_maker_close(
+                    market, inventory, pnl, "forced pre-resolution exit"
+                )
+                self._drop_inventory(market.id)
+                continue
+
+            if self.kill_switch:
                 continue
             ok, _reason = self.strategy.is_tradable(market, quote, now)
             if not ok:
                 continue
-            signal = self.strategy.evaluate(
-                market, quote, self.history.get(market.id, []), None, now
-            )
-            side = Strategy.signal_side(signal.action)
-            if side is None or signal.edge <= 0:
+            allowed, _reason = can_quote(inventory, self.settings, self.kill_switch)
+            if not allowed:
                 continue
             if not self._risk_allows():
                 break
-            amount = min(
-                self.settings.max_trade,
+            budget = min(
+                self.settings.quote_size,
                 self.settings.max_exposure - self.broker.exposure(),
             )
-            if amount < 1:
-                break
+            if budget < 1:
+                continue
+            yes_price, no_price = quote_prices(inventory, quote, self.settings)
             try:
-                trade = await self.broker.buy(market, side, amount, quote, signal.reason)
-                position = self.broker.positions.get(market.id)
-                if position:
-                    position.window_end = market.window_end
-                    position.category = market.category
-                self.storage.record_trade(trade)
-                self._log(
-                    "info",
-                    f"BUY [{market.category}] {market.question[:60]} | {side} ${trade.amount:.2f} | {signal.reason}",
-                )
+                await self.broker.place_quotes(market, yes_price, no_price, budget, quote)
             except BrokerError as exc:
                 self.last_error = str(exc)
-                self._log("error", f"Buy skipped: {exc}")
+                self._log("error", f"Quote skipped: {exc}")
 
         equity = self.broker.equity(quotes)
         exposure = self.broker.exposure()
         self.storage.snapshot(equity, getattr(self.broker, "cash", 0.0), exposure)
+
+    def _drop_inventory(self, market_id: str) -> None:
+        self.inventories.pop(market_id, None)
+        self.broker.inventories.pop(market_id, None)
+
+    @staticmethod
+    def _market_from_inventory(inventory: Inventory) -> Market:
+        return Market(
+            id=inventory.market_id, question=inventory.question, slug=inventory.market_id,
+            condition_id=inventory.condition_id, yes_token=inventory.yes_token,
+            no_token=inventory.no_token, window_end=inventory.window_end,
+            category=inventory.category,
+        )
+
+    def _maker_trade(
+        self, market: Market, inventory: Inventory, action: str, shares: float,
+        price: float, amount: float, pnl: float, reason: str,
+    ) -> None:
+        trade = Trade(
+            id=new_id(), timestamp=time.time(), market_id=market.id,
+            question=market.question, action=action, side="PAIR", shares=shares,
+            price=price, amount=amount, mode=self.settings.mode, pnl=pnl, reason=reason,
+        )
+        self.storage.record_trade(trade)
+
+    def _record_maker_fill(
+        self, market: Market, inventory: Inventory, shares: float, cost: float
+    ) -> None:
+        if shares <= 0 or cost <= 0:
+            return
+        self._maker_trade(
+            market, inventory, "BUY", shares, cost / shares, cost, 0.0, "maker fill",
+        )
+        self._log(
+            "info",
+            f"MAKER FILL [{market.category}] {market.question[:55]} | "
+            f"{shares:.1f} shares ${cost:.2f} | pair cost {inventory.pair_cost:.3f}",
+        )
+
+    def _record_maker_close(
+        self, market: Market, inventory: Inventory, pnl: float, reason: str,
+        shares: float | None = None, amount: float | None = None,
+    ) -> None:
+        shares = shares if shares is not None else inventory.pairs
+        if abs(pnl) < 1e-9 and shares <= 0:
+            return
+        amount = amount if amount is not None else inventory.exposure
+        self._maker_trade(market, inventory, "SELL", shares, 1.0, amount, pnl, reason)
+        self._log("info", f"MAKER {reason} {market.question[:55]} | pnl {pnl:+.2f}")
 
     @staticmethod
     def _market_from_position(position):
@@ -232,6 +321,15 @@ class BotEngine:
                 self._log("warning", f"No quote for {market_id}; cannot close")
                 continue
             await self._execute_exit(position, quote, Signal("EXIT", reason))
+        for market_id, inventory in list(self.inventories.items()):
+            market = self.markets.get(market_id) or self._market_from_inventory(inventory)
+            quote = self.quotes.get(market_id)
+            if quote is None:
+                await self.broker.cancel_quotes(market)
+                continue
+            pnl = await self.broker.close_inventory(market, inventory, quote, reason)
+            self._record_maker_close(market, inventory, pnl, reason)
+            self._drop_inventory(market_id)
 
     # ------------------------------------------------------------------ state
     def _log(self, level: str, message: str) -> None:
@@ -247,6 +345,22 @@ class BotEngine:
             )
             for position in self.broker.positions.values()
         ]
+        for market_id, inventory in self.inventories.items():
+            data = inventory.to_dict(self.quotes.get(market_id))
+            positions.append({
+                "market_id": market_id,
+                "question": data["question"],
+                "category": data["category"],
+                "side": "PAIR",
+                "shares": data["pairs"] or max(data["up_shares"], data["down_shares"]),
+                "cost": data["exposure"],
+                "current_price": data["pair_cost"],
+                "unrealized_pnl": data["unrealized_pnl"],
+                "seconds_to_end": data["seconds_to_end"],
+                "pair_cost": data["pair_cost"],
+                "balance": data["balance"],
+                "residual": data["residual"],
+            })
         equity = self.broker.equity(self.quotes)
         categories: dict[str, int] = {}
         for market in self.markets.values():

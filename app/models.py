@@ -52,6 +52,14 @@ class Quote:
         return (self.yes_bid + self.yes_ask) / 2 if self.yes_bid > 0 else self.yes_ask
 
     @property
+    def yes_mid(self) -> float:
+        return (self.yes_bid + self.yes_ask) / 2 if self.yes_bid > 0 else self.yes_ask
+
+    @property
+    def no_mid(self) -> float:
+        return (self.no_bid + self.no_ask) / 2 if self.no_bid > 0 else self.no_ask
+
+    @property
     def spread(self) -> float:
         return max(0.0, self.yes_ask - self.yes_bid)
 
