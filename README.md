@@ -9,7 +9,11 @@ the web UI has **Start** and **Stop** buttons, live risk cards, positions, logs 
 
 Newest first. Older entries are kept and marked `(previous)` instead of being deleted — never rewrite history.
 
-### 2026-11-27 — Push 4070116
+### 2026-11-27 — Push a34e52a
+
+- fix: keep live trading locked by default, add health endpoint
+
+### 2026-11-27 — Push 4070116 (previous)
 
 - Initial build
 
